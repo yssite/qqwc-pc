@@ -171,6 +171,7 @@ canvas { display: block; }
 .hist-row { grid-template-columns: 170px 1fr 90px 90px 90px 70px 60px; }
 .node-row:hover, .hist-row:hover { background: rgba(53,200,232,.07); }
 .node-row.selected { background: rgba(53,200,232,.12); }
+.node-row .ip, #nodeInfo { overflow-wrap: anywhere; }
 .node-row .name, .hist-row .name { font-weight: 600; }
 .node-row .ip, .hist-row .dim { color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: rgba(255,255,255,.06); color: #bcd2ee; }

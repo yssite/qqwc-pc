@@ -243,6 +243,11 @@ function drawChart(canvas, data, color) {
 }
 
 /* ---------------- 节点库 ---------------- */
+function endpoint(n) {
+  const host = n.hostip.includes(":") ? `[${n.hostip}]` : n.hostip;
+  return `${host}:${n.port}`;
+}
+
 function nodeKey(n) {
   return n.hostip + "|" + n.port;
 }
@@ -288,14 +293,14 @@ function renderNodes() {
     row.className = "node-row" + (state.selectedNode && nodeKey(state.selectedNode) === nodeKey(n) ? " selected" : "");
     row.innerHTML = `
       <span class="name">${escapeHtml(n.hostname || "未知节点")}</span>
-      <span class="dim">${escapeHtml(n.hostip)}:${escapeHtml(n.port)}</span>
+      <span class="ip">${escapeHtml(endpoint(n))}</span>
       <span><i class="badge ${escapeHtml(n.oper)}">${escapeHtml(n.oper || "未知")}</i></span>
       <span class="dim">${escapeHtml(n.location || n.pname)}</span>
       <span class="lat" data-k="${nodeKey(n)}">${latText(state.lat[nodeKey(n)])}</span>`;
     row.addEventListener("click", () => {
       state.selectedNode = n;
       $("serverName").textContent = n.hostname;
-      $("nodeInfo").textContent = `${n.hostname} · ${n.hostip}:${n.port}`;
+      $("nodeInfo").textContent = `${n.hostname} · ${endpoint(n)}`;
       switchView("test");
       startTest();
     });
@@ -382,7 +387,7 @@ function showDetail(r) {
   $("histStamp").textContent = r.time_text;
   $("gaugeMask").classList.add("show");
   $("serverName").textContent = r.node.hostname;
-  $("nodeInfo").textContent = `${r.node.hostname} · ${r.node.hostip}:${r.node.port}`;
+  $("nodeInfo").textContent = `${r.node.hostname} · ${endpoint(r.node)}`;
   switchView("test");
 }
 
@@ -460,7 +465,7 @@ $("btnStart").addEventListener("click", () => {
     const n = ev.payload.node;
     if (!n) return;
     $("serverName").textContent = n.hostname;
-    $("nodeInfo").textContent = `${n.hostname} · ${n.hostip}:${n.port}`;
+    $("nodeInfo").textContent = `${n.hostname} · ${endpoint(n)}`;
   });
 
   await listen("ping", (ev) => {
@@ -509,7 +514,8 @@ $("btnStart").addEventListener("click", () => {
     state.running = false;
     $("btnStart").textContent = "开始测试";
     $("btnStart").classList.remove("stop");
-    $("phaseText").textContent = `完成 · ${p.grade} · 评分 ${p.score}`;
+    const protocol = p.node.hostip.includes(":") ? "IPv6" : "IPv4";
+    $("phaseText").textContent = `完成 · ${protocol} · ${p.grade} · 评分 ${p.score}`;
     $("statusText").textContent = "完成";
     $("rScore").textContent = `${p.score} · ${p.grade}`;
     $("rUuid").textContent = p.uuid;
@@ -558,7 +564,7 @@ function renderResultCard(r) {
   x.fillText(r.node.hostname, 64, 206);
   x.fillStyle = "#7f9cbf";
   x.font = "18px 'Microsoft YaHei UI', sans-serif";
-  x.fillText(`${r.node.hostip}:${r.node.port}  ·  ${r.node.pname}${r.node.oper}`, 64, 242);
+  x.fillText(`${endpoint(r.node)}  ·  ${r.node.pname}${r.node.oper}`, 64, 242);
 
   const big = (label, value, unit, color, cx) => {
     x.textAlign = "center";
@@ -726,6 +732,7 @@ function fillSettings() {
   $("setDur").value = s.duration_sec;
   $("setBw").value = s.bandwidth;
   $("setAuto").checked = s.auto_match;
+  $("setIPv6").checked = !!s.ipv6;
   $("setAutoTest").checked = !!s.auto_enabled;
   $("setAutoMin").value = s.auto_interval_min || 30;
   fillProvinceSelect(s.province);
@@ -733,7 +740,7 @@ function fillSettings() {
   $("setOper").value = s.oper;
   $("setDeviceId").textContent = s.device_id;
   $("setDataDir").textContent = state.dataDir;
-  $("setNodeCount").textContent = state.nodes.length + " 个";
+  $("setNodeCount").textContent = nodeCountText();
 }
 
 $("btnSaveSettings").addEventListener("click", async () => {
@@ -744,15 +751,38 @@ $("btnSaveSettings").addEventListener("click", async () => {
     duration_sec: parseInt($("setDur").value) || 8,
     bandwidth: 200,
     auto_match: $("setAuto").checked,
+    ipv6: $("setIPv6").checked,
     auto_enabled: $("setAutoTest").checked,
     auto_interval_min: parseInt($("setAutoMin").value) || 30,
     province: $("setProvince").value,
     city: $("setCity").value,
     oper: $("setOper").value,
   };
-  state.settings = await invoke("save_settings", { settings: s });
-  $("saveHint").textContent = "已保存 " + new Date().toLocaleTimeString();
-  scheduleAuto();
+  const changed = s.ipv6 !== !!state.settings.ipv6;
+  const button = $("btnSaveSettings");
+  button.disabled = true;
+  try {
+    state.settings = await invoke("save_settings", { settings: s });
+    scheduleAuto();
+    if (changed) {
+      state.selectedNode = null;
+      if (!state.running) {
+        $("serverName").textContent = "未选择节点";
+        $("nodeInfo").textContent = "--";
+      }
+      $("provinceFilter").value = $("operFilter").value = $("nodeSearch").value = "";
+      await reloadNodes();
+      fillSettings();
+    }
+    $("saveHint").textContent = "已保存 " + new Date().toLocaleTimeString();
+    if (s.ipv6 && !(await invoke("ipv6_available"))) {
+      $("saveHint").textContent = "已保存 · 未检测到 IPv6 路由，自动选点可能回退 IPv4";
+    }
+  } catch (e) {
+    $("saveHint").textContent = "设置更新失败：" + e;
+  } finally {
+    button.disabled = false;
+  }
 });
 
 $("latSort").addEventListener("change", () => {
@@ -768,15 +798,25 @@ $("nodeSearch").addEventListener("input", renderNodes);
 $("provinceFilter").addEventListener("change", renderNodes);
 $("operFilter").addEventListener("change", renderNodes);
 
+async function reloadNodes() {
+  const boot = await invoke("bootstrap");
+  if (boot.settings.ipv6 !== state.settings.ipv6) return;
+  if (state.probing) $("btnProbeStop").click();
+  state.nodes = boot.nodes;
+  fillProvinceFilter();
+  renderNodes();
+  $("nodeCount").textContent = $("setNodeCount").textContent = nodeCountText();
+}
+
+function nodeCountText() {
+  return (state.settings.ipv6 ? "IPv6 " : "") + state.nodes.length + " 个";
+}
+
 $("btnRefreshNodes").addEventListener("click", async () => {
   $("nodesHint").textContent = "正在从 CAICT 拉取最新节点表…";
   try {
     await invoke("refresh_nodes");
-    const boot = await invoke("bootstrap");
-    state.nodes = boot.nodes;
-    fillProvinceFilter();
-    renderNodes();
-    $("nodeCount").textContent = state.nodes.length + " 个";
+    await reloadNodes();
   } catch (e) {
     $("nodesHint").textContent = "刷新失败：" + e;
   }
@@ -897,13 +937,17 @@ async function detectPublicIp() {
     $("ipGeo").textContent = geo || info.isp || "--";
     $("serverName").textContent = state.selectedNode ? state.selectedNode.hostname : "未选择节点";
 
+    // 避免启动时的异步定位覆盖正在编辑或已保存的测速设置。
+    if ($("btnSaveSettings").disabled || $("view-settings").classList.contains("active")) return;
     // 用出口归属地/运营商做「就近 + 同运营商」匹配
     const s = { ...state.settings };
     if (info.province) s.province = info.province;
     if (info.city) s.city = info.city;
     if (info.oper) s.oper = info.oper;
     state.settings = await invoke("save_settings", { settings: s });
-    fillSettings();
+    fillProvinceSelect(s.province);
+    fillCitySelect(s.province, s.city);
+    $("setOper").value = s.oper;
   } catch (e) {
     console.warn("detect_ip failed", e);
   }
@@ -944,8 +988,8 @@ function drawLogo() {
     state.localIp = boot.local_ip;
     setTimeout(detectPublicIp, 120);
     scheduleAuto();
-    $("nodeCount").textContent = boot.node_count + " 个";
-    $("setNodeCount").textContent = boot.node_count + " 个";
+    $("nodeCount").textContent = nodeCountText();
+    $("setNodeCount").textContent = nodeCountText();
     $("setDataDir").textContent = boot.data_dir;
     $("setDeviceId").textContent = boot.settings.device_id;
     $("pingHost").value = boot.nodes[0] ? boot.nodes[0].hostip : "www.baidu.com";
@@ -960,7 +1004,7 @@ function drawLogo() {
       if (n) {
         state.selectedNode = n;
         $("serverName").textContent = n.hostname;
-        $("nodeInfo").textContent = `${n.hostname} · ${n.hostip}:${n.port}`;
+        $("nodeInfo").textContent = `${n.hostname} · ${endpoint(n)}`;
       }
     }
   } catch (e) {

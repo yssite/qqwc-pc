@@ -65,29 +65,36 @@ pub fn fmt_time(ts: i64) -> String {
     )
 }
 
-fn local_ip() -> String {
-    std::net::UdpSocket::bind("0.0.0.0:0")
+fn local_ip(host: &str, port: u16) -> String {
+    let bind = if host.contains(':') { "[::]:0" } else { "0.0.0.0:0" };
+    std::net::UdpSocket::bind(bind)
         .and_then(|s| {
-            s.connect("8.8.8.8:80")?;
+            s.connect((host, port))?;
             s.local_addr()
         })
         .map(|a| a.ip().to_string())
-        .unwrap_or_else(|_| "127.0.0.1".to_string())
+        .unwrap_or_default()
 }
 
 fn load_bundled_nodes() -> Vec<Node> {
-    serde_json::from_str::<Vec<Node>>(BUNDLED_NODES).unwrap_or_default()
+    let mut nodes = serde_json::from_str::<Vec<Node>>(BUNDLED_NODES).unwrap_or_default();
+    let v6 = include_str!("../resources/nodes_v6.json");
+    nodes.extend(serde_json::from_str::<Vec<Node>>(v6).unwrap_or_default());
+    nodes
 }
 
 #[tauri::command]
 fn bootstrap(app: AppHandle, ctx: State<AppCtx>) -> Bootstrap {
     let settings = ctx.settings.lock().unwrap().clone();
-    let nodes = ctx.nodes.lock().unwrap().clone();
+    let nodes: Vec<Node> = ctx.nodes.lock().unwrap().iter()
+        .filter(|n| n.matches_mode(settings.ipv6))
+        .cloned()
+        .collect();
     Bootstrap {
         settings,
         history: store::load_history(&app),
         data_dir: store::data_dir(&app).to_string_lossy().to_string(),
-        local_ip: local_ip(),
+        local_ip: local_ip("8.8.8.8", 80),
         node_count: nodes.len(),
         nodes,
     }
@@ -104,33 +111,41 @@ fn save_settings(
     if s.device_id.is_empty() {
         s.device_id = cur.device_id.clone();
     }
-    *cur = s.clone();
+    if cur.ipv6 != s.ipv6 {
+        s.last_server_id.clear();
+    }
     store::save_settings(&app, &s)?;
+    *cur = s.clone();
     Ok(s)
 }
 
 #[tauri::command]
 async fn refresh_nodes(ctx: State<'_, AppCtx>) -> Result<usize, String> {
-    let nodes = tauri::async_runtime::spawn_blocking(api::fetch_serverlist)
+    let ipv6 = ctx.settings.lock().unwrap().ipv6;
+    let nodes = tauri::async_runtime::spawn_blocking(move || api::fetch_serverlist(ipv6))
         .await
         .map_err(|e| e.to_string())??;
     if nodes.len() < 10 {
         return Err("节点表数量异常".into());
     }
     let n = nodes.len();
-    *ctx.nodes.lock().unwrap() = nodes;
+    let mut catalog = ctx.nodes.lock().unwrap();
+    catalog.retain(|node| !node.matches_mode(ipv6));
+    catalog.extend(nodes);
     Ok(n)
 }
 
 #[tauri::command]
 async fn match_nodes(
+    ctx: State<'_, AppCtx>,
     ip: String,
     province: String,
     city: String,
     oper: String,
 ) -> Result<Vec<Node>, String> {
+    let ipv6 = ctx.settings.lock().unwrap().ipv6;
     tauri::async_runtime::spawn_blocking(move || {
-        api::match_servers(&ip, &province, &city, &oper, false)
+        api::match_servers(&ip, &province, &city, &oper, ipv6)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -437,24 +452,50 @@ fn gather_candidates(
         }
     }
     if c.is_empty() {
-        let mut same: Vec<Node> = all_nodes
-            .iter()
+        let family = all_nodes.iter().filter(|n| n.matches_mode(use_v6));
+        let mut same: Vec<Node> = family.clone()
             .filter(|n| n.pname == province && (oper.is_empty() || n.oper == oper))
             .cloned()
             .collect();
         if same.is_empty() {
-            same = all_nodes
-                .iter()
+            same = family.clone()
                 .filter(|n| n.pname == province)
                 .cloned()
                 .collect();
         }
         if same.is_empty() {
-            same = all_nodes.to_vec();
+            same = family.cloned().collect();
         }
         c.extend(same);
     }
     c
+}
+
+#[test]
+fn offline_candidates_follow_ip_mode() {
+    let nodes = load_bundled_nodes();
+    let settings = Settings { auto_match: false, ..Settings::default() };
+    let req = TestRequest {
+        node: None,
+        ip: String::new(),
+        skip_upload: false,
+        skip_ping: false,
+    };
+    for ipv6 in [false, true] {
+        for province in ["上海", "无匹配省份"] {
+            let list = gather_candidates(&settings, &req, &nodes, province, "", "电信", ipv6);
+            assert!(!list.is_empty());
+            for node in list {
+                let ip = node.hostip.parse::<std::net::IpAddr>().unwrap();
+                assert_eq!(ip.is_ipv6(), ipv6);
+                assert_eq!(speed::host_header(&node.hostip), if ipv6 {
+                    format!("[{}]", node.hostip)
+                } else {
+                    node.hostip.clone()
+                });
+            }
+        }
+    }
 }
 
 fn score_nodes(list: &[Node]) -> Vec<(f64, Node)> {
@@ -475,6 +516,9 @@ fn pick_nodes(
     all_nodes: &[Node],
 ) -> Result<Vec<Node>, String> {
     if let Some(n) = &req.node {
+        if !n.matches_mode(settings.ipv6) {
+            return Err("节点与当前 IP 模式不符，请重新选择".into());
+        }
         return Ok(vec![n.clone()]);
     }
     let _ = app.emit("phase", json!({ "phase": "match" }));
@@ -495,7 +539,7 @@ fn pick_nodes(
         settings, req, all_nodes, province, city, oper, settings.ipv6,
     ));
     // IPv6 全部不可达时回退 IPv4，避免用户开了 v6 开关却没 v6 出口时报错
-    let all_dead = !scored.is_empty() && scored.iter().all(|(r, _)| *r >= 9999.0);
+    let all_dead = scored.iter().all(|(r, _)| *r >= 9999.0);
     if all_dead && settings.ipv6 {
         let _ = app.emit(
             "phase",
@@ -654,7 +698,7 @@ fn run_test(
         uuid: uuid.clone(),
         score,
         grade: grade.clone(),
-        net: local_ip(),
+        net: local_ip(&node.hostip, node.port_num()),
     };
 
     let mut hist = store::load_history(app);

@@ -168,6 +168,8 @@
         <label>下行连接数 <input type="number" id="setDown" min="1" max="64" /></label>
         <label>上行连接数 <input type="number" id="setUp" min="1" max="32" /></label>
         <label>单向上传/下载时长（秒）<input type="number" id="setDur" min="2" max="60" /></label>
+        <label class="check"><input type="checkbox" id="setIPv6" /> IPv6 模式</label>
+        <p class="tip">自动选点优先使用 IPv6，不可达时回退 IPv4。手动选点仅使用所选节点。</p>
         <!-- 签约带宽仅作为会话参数上报给服务器，不影响测量结果，故不在界面暴露 -->
         <input type="hidden" id="setBw" value="200" />
       </div>

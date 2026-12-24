@@ -20,6 +20,12 @@ pub struct Node {
 }
 
 impl Node {
+    pub fn matches_mode(&self, ipv6: bool) -> bool {
+        self.hostip
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_ipv6() == ipv6)
+    }
+
     pub fn port_num(&self) -> u16 {
         self.port.parse().unwrap_or(65499)
     }

@@ -15,7 +15,7 @@
 | 协议规格 | 全部接口、token 算法、节点表 DES 密钥、采样与统计口径 | [docs/02-协议规格.md](docs/02-协议规格.md) |
 | 架构设计 | 原版 / 移植版架构图（Mermaid）、时序图、移植映射 | [docs/03-架构设计.md](docs/03-架构设计.md) |
 | 逆向脚本 | 脱壳 dump 器、节点表解密、协议验证、ELF/JNI 解析 | [tools/re/](tools/re/) |
-| 节点库 | 596 个测速节点（已内置进客户端） | [app/src-tauri/resources/nodes.json](app/src-tauri/resources/nodes.json) |
+| 节点库 | 596 个 IPv4 节点和 89 个 IPv6 节点 | [IPv4](app/src-tauri/resources/nodes.json) / [IPv6](app/src-tauri/resources/nodes_v6.json) |
 | PC 客户端 | Tauri 2 + Rust 工程（Windows / macOS / Linux） | [app/](app/) |
 
 > 反编译得到的 Java 源码（2,576 文件）与 `libGSCore.so` 的 Ghidra 伪代码、原始 APK
@@ -137,10 +137,10 @@ hdiutil create -volname "全球网测" -srcfolder <含 .app 与 /Applications �
 1. 打开程序 →「网络测速」页点 **开始测试**：
    - 自动调用 CAICT 节点匹配接口，再对候选节点做 TCP 探测，选最优；
    - 依次执行 Ping → 下行 → 上行 → 结束会话 → 评分入库。
-2. 「测速节点」页：596 个节点，可按省份/运营商筛选、搜索、批量测延迟；点任意行即以其测速。
+2. 「测速节点」页：按当前 IP 模式展示和刷新节点，可按省份/运营商筛选、搜索、批量测延迟；点任意行即以其测速。
 3. 「历史记录」页：查看/删除/导出 CSV。
 4. 「网络诊断」页：Ping（TCP RTT）、DNS 解析、路由追踪。
-5. 「设置」页：连接数、时长、带宽档位、节点偏好。
+5. 「设置」页：连接数、时长、IPv6 模式、节点偏好。勾选「IPv6 模式」并保存后，自动选点优先使用 IPv6，探测均不可达时回退 IPv4。手动指定节点时只测试该节点。切换模式会清除手动选择。
 
 数据目录：`%APPDATA%\cn.caict.globalspeed.pc\`（`settings.json` / `history.json`）。
 **不上传任何测速结果。**
@@ -154,7 +154,7 @@ hdiutil create -volname "全球网测" -srcfolder <含 .app 与 /Applications �
 ├─ app/                      Tauri 桌面客户端
 │  ├─ src-tauri/
 │  │  ├─ src/                Rust：main / api / speed / store / model
-│  │  ├─ resources/nodes.json  596 个节点（内置）
+│  │  ├─ resources/  内置 IPv4 和 IPv6 节点表
 │  │  └─ icons/              应用图标（png / ico / icns）
 │  ├─ ui/                    前端：index.html / style.css / app.js（无构建步骤）
 │  ├─ build-macos.sh         一键出 .dmg

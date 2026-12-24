@@ -111,6 +111,7 @@ pub fn match_servers(
             pname: m.pname,
             port: m.port,
         })
+        .filter(|n| n.matches_mode(ipv6))
         .collect())
 }
 
@@ -161,11 +162,17 @@ pub fn decrypt_serverlist(hex_text: &str) -> Result<Vec<Node>, String> {
 }
 
 /// 拉取并解密最新节点表；失败则返回 Err 以便保留内置表
-pub fn fetch_serverlist() -> Result<Vec<Node>, String> {
-    let manifest = config_manifest("北京", "北京", "TS0000000000000000", false)?;
+pub fn fetch_serverlist(ipv6: bool) -> Result<Vec<Node>, String> {
+    let manifest = config_manifest("北京", "北京", "TS0000000000000000", ipv6)?;
+    // IPv6 清单中的 serverlist_encrypt_url 仍指向 IPv4 文件。
+    let key = if ipv6 {
+        "serverlist_encrypt"
+    } else {
+        "serverlist_encrypt_url"
+    };
     let item = manifest
         .iter()
-        .find(|i| i.name == "serverlist_encrypt_url")
+        .find(|i| i.name == key)
         .ok_or("配置清单中没有节点表")?;
     let url = if item.filename.starts_with("http") {
         item.filename.clone()
@@ -173,7 +180,9 @@ pub fn fetch_serverlist() -> Result<Vec<Node>, String> {
         format!("{}/TaierAndroid/Config/{}", CDN, item.filename)
     };
     let text = get_text(&url, 25)?;
-    decrypt_serverlist(&text)
+    let mut nodes = decrypt_serverlist(&text)?;
+    nodes.retain(|n| n.matches_mode(ipv6));
+    Ok(nodes)
 }
 
 /// 尽力获取公网 IP（用于节点匹配）

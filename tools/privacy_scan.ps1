@@ -28,6 +28,7 @@ $rules = @(
 # 白名单：这些文件内容天然包含大量公开 IP / 省份名
 $allowFiles = @(
   'app/src-tauri/resources/nodes.json',
+  'app/src-tauri/resources/nodes_v6.json',
   'tools/privacy_scan.ps1'
 )
 
